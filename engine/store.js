@@ -2,7 +2,7 @@
 A.STORAGE_KEY = A.KEY('state');
 A.newState = function () {
   return { v: 1, updatedAt: 0, device: A.rid(6), skills: {}, stations: {}, misses: {}, mocks: {}, sample: { unlocked: false, attempts: [] },
-    settings: { sound: true, theme: 'dark', phoneNew: false, speed: 1, updatedAt: 0 }, cards: {}, seen: {}, count: 0, streak: { cur: 0, best: 0 }, office: [], pins: {}, firstOpen: Date.now() };
+    settings: { sound: true, theme: 'dark', phoneNew: false, speed: 1, updatedAt: 0 }, cards: {}, seen: {}, count: 0, streak: { cur: 0, best: 0 }, office: [], pins: {}, firstOpen: Date.now(), resetAt: 0 };
 };
 A.store = (function () {
   var st = A.newState(), listeners = [], status = 'local', db = null, userId = null, ref = null, writing = false, pending = false, wTimer = null, unsub = null, lastRemoteWrite = 0, lastSerial = '';
@@ -50,8 +50,9 @@ A.store = (function () {
       unsub = ref.onSnapshot(function (snap) {
         if (snap.hasPendingWrites || (snap.metadata && snap.metadata.hasPendingWrites)) return;
         if (snap.exists) {
-          var remote = snap.data();
+          var remote = snap.data(), prevReset = st.resetAt || 0;
           var merged = A.mergeState(st, remote);
+          if ((merged.resetAt || 0) > prevReset) { A.clearLocalExtras(); if (A.score && A.score.resetTo) A.score.resetTo(merged.resetAt); }
           var changed = A.canon(merged) !== A.canon(st);
           if (changed) { st = merged; lsSet(JSON.stringify(st)); notify(); }
           var ms = A.canon(merged);
@@ -60,6 +61,14 @@ A.store = (function () {
         first = false;
       }, function (e) { console.warn('snapshot error', e); setStatus(e && e.code === 'revoked' ? 'local' : 'offline'); });
     } catch (e) { console.warn('sync init failed', e); setStatus('local'); }
+  }
+  /* reset: a fresh state stamped with resetAt, written over the synced copy right away (theme and sound stay) */
+  async function resetAll(t) {
+    var s = A.newState(); s.resetAt = t; s.updatedAt = t; s.firstOpen = t;
+    ['sound', 'theme', 'phoneNew', 'speed'].forEach(function (k) { s.settings[k] = st.settings[k]; });
+    st = s; lsSet(JSON.stringify(st)); clearTimeout(wTimer); pending = false;
+    if (ref) { var ser = A.canon(st); try { await ref.set(JSON.parse(ser)); lastSerial = ser; setStatus('synced'); } catch (e) { pending = true; scheduleWrite(true); } }
+    notify();
   }
   async function writeRound(id, data) {
     if (!ref) return false;
@@ -70,7 +79,7 @@ A.store = (function () {
   return {
     get state() { return st; }, load: load, mutate: mutate, quiet: quiet, notify: notify, initSync: initSync, flushNow: function () { clearTimeout(wTimer); return flush(); },
     onChange: function (f) { listeners.push(f); }, onStatus: function (f) { listenersStatus.push(f); f(status); }, get status() { return status; },
-    writeRound: writeRound, replace: function (s) { st = A.fillState(s); lsSet(JSON.stringify(st)); scheduleWrite(true); notify(); },
+    writeRound: writeRound, resetAll: resetAll, replace: function (s) { st = A.fillState(s); lsSet(JSON.stringify(st)); scheduleWrite(true); notify(); },
     get hasSync() { return !!ref; }
   };
 })();
@@ -82,6 +91,8 @@ A.fillState = function (o) {
 /* ---- merge two states (commutative enough; mastery is derived) ---- */
 A.mergeState = function (a, b) {
   a = A.fillState(JSON.parse(JSON.stringify(a))); b = A.fillState(JSON.parse(JSON.stringify(b)));
+  /* a reset wins outright: data from before the newer reset never merges back in */
+  if ((a.resetAt || 0) !== (b.resetAt || 0)) { var w = (a.resetAt || 0) > (b.resetAt || 0) ? a : b; w.device = a.device; return w; }
   var out = a.updatedAt >= b.updatedAt ? a : b; var other = out === a ? b : a;
   var res = JSON.parse(JSON.stringify(out));
   // skills
@@ -135,4 +146,12 @@ A.mergeState = function (a, b) {
   res.updatedAt = Math.max(a.updatedAt, b.updatedAt);
   res.device = a.device;
   return res;
+};
+
+/* per-device extras that also count as progress (quick check done, last place, listening positions) */
+A.clearLocalExtras = function () { ['check', 'place', 'audio'].forEach(function (k) { try { localStorage.removeItem(A.KEY(k)); } catch (e) {} }); };
+/* erase all progress for this guide on every device */
+A.resetAll = async function () {
+  var t = Date.now(); A.clearLocalExtras();
+  await Promise.all([A.store.resetAll(t), A.score && A.score.resetAll ? A.score.resetAll(t) : null]);
 };

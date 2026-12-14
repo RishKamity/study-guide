@@ -63,9 +63,9 @@
   function cmp(a, b) { return a[1] - b[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0); }
 
   /* ---------- store ---------- */
-  var ev = [], ids = {}, T = fresh(), lastT = 0, listeners = [], dirty = false;
-  function lsLoad() { try { var o = JSON.parse(localStorage.getItem(C.LSK) || 'null'); if (o && o.v === 1 && Array.isArray(o.ev)) return o.ev; } catch (e) {} return []; }
-  function lsSave() { try { localStorage.setItem(C.LSK, JSON.stringify({ v: 1, ev: ev })); } catch (e) {} }
+  var ev = [], ids = {}, T = fresh(), lastT = 0, listeners = [], dirty = false, rAt = 0;
+  function lsLoad() { try { var o = JSON.parse(localStorage.getItem(C.LSK) || 'null'); if (o && o.v === 1 && Array.isArray(o.ev)) { rAt = o.resetAt || 0; return o.ev; } } catch (e) {} return []; }
+  function lsSave() { try { localStorage.setItem(C.LSK, JSON.stringify({ v: 1, ev: ev, resetAt: rAt })); } catch (e) {} }
   function valid(e) { return Array.isArray(e) && e.length === 6 && typeof e[0] === 'string' && typeof e[1] === 'number' && typeof e[2] === 'string' && typeof e[5] === 'number' && isFinite(e[5]); }
   function rebuild() { ev.sort(cmp); T = fresh(); ev.forEach(function (e) { applyEv(T, e); }); lastT = ev.length ? ev[ev.length - 1][1] : 0; }
   function trim() { if (ev.length > C.MAX_EV) { ev.sort(cmp); var cut = ev.splice(0, ev.length - C.MAX_EV); cut.forEach(function (e) { delete ids[e[0]]; }); } }
@@ -143,7 +143,10 @@
     },
     pm: function () { return A.score.now().pm; },
     count: function (k) { return (T.top[k] || []).length; },
-    flush: function () { return flush(); }
+    flush: function () { return flush(); },
+    /* drop every event from before reset time t (here or synced from another device) */
+    resetTo: function (t) { if (!(t > rAt)) return; var prev = A.score.now(); ev = []; ids = {}; rAt = t; rebuild(); lsSave(); dirty = true; schedule(); emit(prev, false); },
+    resetAll: async function (t) { A.score.resetTo(t); clearTimeout(timer); dirty = true; await flush(); }
   };
 
   /* ---------- sync (own doc; the main state doc is untouched) ---------- */
@@ -151,7 +154,7 @@
   function schedule() { if (!ref) return; clearTimeout(timer); timer = setTimeout(flush, 8000); }
   async function flush() {
     if (!ref || writing || !dirty) return; writing = true; dirty = false;
-    try { await ref.set({ v: 1, ev: ev.map(function (e) { return e.slice(); }) }); lastSent = ev.length; }
+    try { await ref.set({ v: 1, ev: ev.map(function (e) { return e.slice(); }), resetAt: rAt }); lastSent = ev.length; }
     catch (e) { dirty = true; clearTimeout(timer); timer = setTimeout(flush, 30000); }
     writing = false;
   }
@@ -163,7 +166,9 @@
       ref = db.doc('data/users/' + id + '/score');
       ref.onSnapshot(function (snap) {
         if (snap.hasPendingWrites || (snap.metadata && snap.metadata.hasPendingWrites)) return;
-        var remote = snap.exists ? (snap.data() || {}).ev : null;
+        var doc = snap.exists ? (snap.data() || {}) : {}, rr = doc.resetAt || 0, remote = snap.exists ? doc.ev : null;
+        if (rr > rAt) A.score.resetTo(rr);
+        else if (rr < rAt) { dirty = true; schedule(); return; }   /* the synced copy predates a reset made here: overwrite it */
         if (Array.isArray(remote)) A.score.merge(remote);
         if (!Array.isArray(remote) || remote.length < ev.length) { dirty = true; schedule(); }
       }, function () {});

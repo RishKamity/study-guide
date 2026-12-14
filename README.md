@@ -55,5 +55,6 @@ Node 18+. Playwright + Chromium for `smoke.cjs`. For audio: Python 3, ffmpeg, an
 COURSE=courses/demo node tests/score_sim.mjs        # score tracks hit rate, resists farming, decays gently, margin shrinks, mocks blend in
 COURSE=courses/demo node tests/schedule_plan.mjs    # re-plan + trimming + dress rehearsal protected
 COURSE=courses/demo node tests/palettes.mjs         # every accent passes WCAG AA in both themes
+node tests/reset.cjs courses/demo                  # Stats > Reset all progress: confirm screen, full wipe, stale devices can't merge back
 ```
 The browser tests in `tests/*.cjs` target a full accounting pack and are kept as references.

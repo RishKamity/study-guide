@@ -1,4 +1,4 @@
-/* stats.js — Stats tab: totals from the answer history (score events) and the saved state. Read-only. */
+/* stats.js — Stats tab: totals from the answer history (score events) and the saved state. Read-only, except the reset button at the bottom. */
 (function () {
   var h = U.h;
   function dayKey(t) { var d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
@@ -78,6 +78,27 @@
     if (rows.some(function (r) { return r.n < MIN; })) tc.appendChild(h('small', { class: 'muted' }, 'Topics with fewer than ' + MIN + ' answers are listed last.'));
     wrap.appendChild(tc);
     if (S.firstOpen) wrap.appendChild(h('p', { class: 'muted', style: { fontSize: '13px' } }, 'Counting since ' + new Date(S.firstOpen).toLocaleDateString() + '. Your stats are private to you.'));
+    /* reset: at the very bottom, behind an "are you sure?" screen */
+    wrap.appendChild(h('div', { class: 'card stack resetcard' }, h('div', { class: 'eyebrow' }, 'Start over'),
+      h('p', { class: 'small muted' }, 'Erase all your progress in this guide: answers, predicted score, mastery, misses, mocks, lessons, flashcards and the quick check, on every device. Theme and sound settings stay.'),
+      h('button', { class: 'btn ghost danger', type: 'button', onclick: confirmReset }, 'Reset all progress')));
     main.appendChild(wrap);
   } };
+  function confirmReset() {
+    var prevFocus = document.activeElement, msg = h('p', { class: 'small', 'aria-live': 'polite' });
+    var cancel = h('button', { class: 'btn ghost', type: 'button', onclick: close }, 'Cancel');
+    var yes = h('button', { class: 'btn dangerfill', type: 'button', onclick: async function () {
+      yes.disabled = cancel.disabled = true; yes.textContent = 'Resetting\u2026';
+      try { await A.resetAll(); msg.textContent = 'Done. Starting fresh\u2026'; setTimeout(function () { try { location.reload(); } catch (e) { close(); U.go('today'); } }, 400); }
+      catch (e) { yes.disabled = cancel.disabled = false; yes.textContent = 'Yes, reset everything'; msg.textContent = 'Something went wrong; nothing was changed on other devices. Try again.'; }
+    } }, 'Yes, reset everything');
+    var box = h('div', { class: 'card stack resetbox', role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'reset-h', 'aria-describedby': 'reset-d' },
+      h('h2', { id: 'reset-h', class: 'h2' }, 'Are you sure?'),
+      h('p', { id: 'reset-d' }, 'This permanently erases all of your progress in this guide, on every device: every answer, your predicted score, mastery, misses, mock results, lessons, flashcards and the quick check. It cannot be undone.'),
+      msg, h('div', { class: 'row', style: { gap: '10px', flexWrap: 'wrap', justifyContent: 'flex-end' } }, cancel, yes));
+    var ov = h('div', { class: 'resetov', onclick: function (e) { if (e.target === ov && !yes.disabled) close(); } }, box);
+    function key(e) { if (e.key === 'Escape' && !yes.disabled) close(); if (e.key === 'Tab') { var f = [cancel, yes], i = f.indexOf(document.activeElement); if (e.shiftKey ? i <= 0 : i === f.length - 1) { e.preventDefault(); f[e.shiftKey ? 1 : 0].focus(); } } }
+    function close() { document.removeEventListener('keydown', key); if (ov.parentNode) ov.parentNode.removeChild(ov); try { prevFocus && prevFocus.focus(); } catch (e) {} }
+    document.addEventListener('keydown', key); document.body.appendChild(ov); cancel.focus();
+  }
 })();
